@@ -228,6 +228,62 @@ enum SelfTest {
             rt.feed(1.0) { _ in hand(at: c, fingers: fist, s: 0.03, t: rt.t) }
             check(rt.e.stablePose == .none, "far/small hand ignored")
         }
+        // 6. cursor: pointing moves the mouse, holding still clicks
+        do {
+            func moves(_ a: [EngineAction]) -> [CGPoint] { a.compactMap { if case .cursorMove(let p) = $0 { return p } else { return nil } } }
+            func clicks(_ a: [EngineAction]) -> [CGPoint] { a.compactMap { if case .cursorClick(let p) = $0 { return p } else { return nil } } }
+            let r = Runner()
+            r.feed(0.5) { _ in hand(at: c, fingers: point, t: r.t) }
+            var a = r.take()
+            check(r.e.mode == .cursor && a.contains(.cursorBegin), "pointing → cursor mode (\(r.e.mode))")
+            r.feed(1.5) { _ in hand(at: c, fingers: point, t: r.t) }
+            a = r.take()
+            check(clicks(a).isEmpty, "raising a pointing hand and holding still does not click")
+            r.feed(0.6) { f in hand(at: CGPoint(x: c.x + 0.15 * f, y: c.y + 0.05 * f), fingers: point, t: r.t) }
+            a = r.take()
+            let mv = moves(a)
+            check(mv.count > 5 && (mv.last?.x ?? 0) - (mv.first?.x ?? 0) > 0.15, "cursor follows the fingertip (n=\(mv.count))")
+            r.feed(0.9) { _ in hand(at: CGPoint(x: c.x + 0.15, y: c.y + 0.05), fingers: point, t: r.t) }
+            check(clicks(r.take()).isEmpty, "no click before the ring fills")
+            r.feed(0.8) { _ in hand(at: CGPoint(x: c.x + 0.15, y: c.y + 0.05), fingers: point, t: r.t) }
+            a = r.take()
+            let ck = clicks(a)
+            check(ck.count == 1 && abs((ck.first?.x ?? 0) - (mv.last?.x ?? 0)) < 0.03, "holding still clicks once where the cursor is")
+            r.feed(2.5) { _ in hand(at: CGPoint(x: c.x + 0.15, y: c.y + 0.05), fingers: point, t: r.t) }
+            check(clicks(r.take()).isEmpty, "staying on the button after a click does not click again")
+            // small tremor while dwelling: still one click, cursor does not jitter
+            var k = 0
+            r.feed(0.5) { f in hand(at: CGPoint(x: c.x - 0.05 * f, y: c.y), fingers: point, t: r.t) }
+            _ = r.take()
+            r.feed(2.0) { _ in
+                k += 1
+                let n: CGFloat = (k % 2 == 0 ? 1 : -1) * 0.002
+                return hand(at: CGPoint(x: c.x - 0.05 + n, y: c.y + n), fingers: point, t: r.t)
+            }
+            a = r.take()
+            check(clicks(a).count == 1, "tremor while holding still: one click (\(clicks(a).count))")
+            // two fingers → scroll from cursor mode; point again → cursor
+            r.feed(0.6) { _ in hand(at: c, fingers: two, t: r.t) }
+            a = r.take()
+            check(r.e.mode == .scroll && a.contains(.cursorEnd), "adding the middle finger → scroll (\(r.e.mode))")
+            r.feed(0.6) { _ in hand(at: c, fingers: point, t: r.t) }
+            check(r.e.mode == .cursor, "back to pointing → cursor (\(r.e.mode))")
+            // lowering the hand leaves cursor mode
+            r.feed(0.3) { _ in nil }
+            check(r.e.mode == .cursor, "a short dropout keeps cursor mode")
+            r.feed(0.6) { _ in nil }
+            check(r.e.mode == .idle && r.take().contains(.cursorEnd), "hand gone → cursor mode ends")
+            // fist → palm still opens the picker
+            r.feed(0.5) { _ in hand(at: c, fingers: point, t: r.t) }
+            r.feed(0.3) { _ in hand(at: c, fingers: fist, t: r.t) }
+            r.feed(0.4) { _ in hand(at: c, fingers: open, t: r.t) }
+            check(r.take().contains(.openPicker), "fist → palm opens the picker after pointing")
+            // switched off in the menu: pointing does nothing
+            let ro = Runner()
+            ro.e.cfg.cursorEnabled = false
+            ro.feed(1.0) { _ in hand(at: c, fingers: point, t: ro.t) }
+            check(ro.e.mode == .idle && ro.take().isEmpty, "cursor control off → pointing does nothing")
+        }
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
     }

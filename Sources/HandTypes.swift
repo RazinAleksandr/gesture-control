@@ -33,6 +33,7 @@ enum GestureMode: String {
     case idle      // hand watched, nothing active
     case scroll    // two fingers up: scrolling
     case picker    // window picker overlay is open
+    case cursor    // index finger moves the mouse cursor, holding still clicks
     case cooldown  // short pause after an action
     case paused    // user disabled gestures
 }

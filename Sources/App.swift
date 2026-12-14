@@ -14,10 +14,12 @@ func log(_ s: String) {
     let picker = WindowPicker()
     let toast = Toast()
     let guide = GestureGuide()
+    let cursor = CursorControl()
     var hud: HUD?
     var statusItem: NSStatusItem!
     var enabledItem: NSMenuItem!
     var hudItem: NSMenuItem!
+    var cursorItem: NSMenuItem!
     var lastStatusLog: TimeInterval = 0
     var axTrusted = false
     var handSeenFrames = 0
@@ -32,6 +34,7 @@ func log(_ s: String) {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let s = ProcessInfo.processInfo.environment["GC_SCROLL_SIGN"], let v = Double(s) { engine.cfg.scrollSign = CGFloat(v) }
+        engine.cfg.cursorEnabled = UserDefaults.standard.object(forKey: "gc.cursor") as? Bool ?? true
         setupMenu()
         // start switched off: gestures work only after 👍 (held 1 s) or the menu
         if !CommandLine.arguments.contains("--on") { engine.enabled = false; updateEnabledUI() }
@@ -119,9 +122,9 @@ func log(_ s: String) {
             log("gestures \(on ? "ON" : "OFF") (thumb up)")
             updateEnabledUI()
             announceEnabled()
-            if !on { picker.close() }
+            if !on { picker.close(); cursor.end() }
         case .scrollBegin:
-            Actions.ensureCursorInFocusedWindow()
+            if !cursor.isWherePointingLeftIt { Actions.ensureCursorInFocusedWindow() }
         case .scroll(let dx, let dy):
             Actions.scroll(dx: dx, dy: dy)
         case .swipe(let d):
@@ -132,6 +135,7 @@ func log(_ s: String) {
             case .up: Actions.missionControl()
             }
         case .openPicker:
+            cursor.placed = nil
             let n = picker.open()
             log("picker open: \(n) windows")
             if n == 0 { engine.pickerClosedExternally(now: now) }
@@ -146,6 +150,19 @@ func log(_ s: String) {
         case .closePicker:
             log("picker cancel")
             picker.close()
+        case .cursorBegin:
+            cursor.begin()
+            log("cursor on")
+        case .cursorMove(let p):
+            cursor.move(to: p)
+        case .cursorDwell(let v):
+            cursor.setProgress(v)
+        case .cursorClick(let p):
+            cursor.click(at: p)
+            log("cursor click at \(Int(cursor.point(p).x)),\(Int(cursor.point(p).y))")
+        case .cursorEnd:
+            cursor.end()
+            log("cursor off")
         }
     }
 
@@ -164,6 +181,8 @@ func log(_ s: String) {
         enabledItem.state = .on
         hudItem = NSMenuItem(title: "", action: #selector(toggleHUD), keyEquivalent: "")
         hudItem.state = .on
+        cursorItem = NSMenuItem(title: "", action: #selector(toggleCursor), keyEquivalent: "")
+        cursorItem.state = engine.cfg.cursorEnabled ? .on : .off
         helpItem = NSMenuItem(title: "", action: #selector(showHelp), keyEquivalent: "/")
         axItem = NSMenuItem(title: "", action: #selector(openAXSettings), keyEquivalent: "")
         langItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -177,6 +196,7 @@ func log(_ s: String) {
         langItem.submenu = langMenu
         quitItem = NSMenuItem(title: "", action: #selector(quit), keyEquivalent: "q")
         menu.addItem(enabledItem)
+        menu.addItem(cursorItem)
         menu.addItem(hudItem)
         menu.addItem(helpItem)
         menu.addItem(langItem)
@@ -194,6 +214,7 @@ func log(_ s: String) {
     private func applyMenuTexts() {
         enabledItem.title = tr("Gestures on", "Жесты включены", "启用手势")
         hudItem.title = tr("Show camera", "Показывать камеру", "显示摄像头")
+        cursorItem.title = tr("Point to move the cursor", "Курсор за указательным пальцем", "用食指移动光标")
         helpItem.title = tr("Gesture guide…", "Справка по жестам…", "手势说明…")
         langItem.title = tr("Language", "Язык", "语言")
         axItem.title = tr("Open Accessibility settings", "Открыть настройки «Универсальный доступ»", "打开辅助功能设置")
@@ -211,7 +232,14 @@ func log(_ s: String) {
         engine.enabled.toggle()
         updateEnabledUI()
         announceEnabled()
-        if !engine.enabled { picker.close() }
+        if !engine.enabled { picker.close(); cursor.end() }
+    }
+
+    @objc func toggleCursor() {
+        engine.cfg.cursorEnabled.toggle()
+        UserDefaults.standard.set(engine.cfg.cursorEnabled, forKey: "gc.cursor")
+        cursorItem.state = engine.cfg.cursorEnabled ? .on : .off
+        log("cursor control \(engine.cfg.cursorEnabled ? "enabled" : "disabled")")
     }
 
     func announceEnabled() {
@@ -272,6 +300,31 @@ public func gc_main() -> Int32 {
         }
         if args.contains("--list-windows") {
             for w in WindowPicker.listWindows() { print("\(w.appName) — \(w.title)  \(w.frame)") }
+            return 0
+        }
+        if let path = argValue("--render-cursor") {
+            CursorRing.renderPNG(to: URL(fileURLWithPath: path), progress: 0.65)
+            print("rendered \(path)")
+            return 0
+        }
+        if args.contains("--cursor-demo") {
+            // cursor mode without a camera: a small circle around the screen center, the ring fills, no click.
+            // Moving the real cursor needs Accessibility; the ring is drawn either way.
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let c = CursorControl()
+            c.begin()
+            let t0 = CACurrentMediaTime()
+            Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    let t = CACurrentMediaTime() - t0
+                    let r = 0.06 * max(0, 1 - t / 1.5)
+                    c.move(to: CGPoint(x: 0.5 + r * cos(t * 4), y: 0.5 + r * sin(t * 4)))
+                    c.setProgress(CGFloat(max(0, t - 1.5) / 1.0))
+                    if t > 3.2 { c.end(); NSApp.terminate(nil) }
+                }
+            }
+            app.run()
             return 0
         }
         let app = NSApplication.shared

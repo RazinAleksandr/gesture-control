@@ -31,6 +31,11 @@ enum EngineAction: Equatable {
     case pickerPinch(CGFloat)               // 0...1 closeness
     case pickerSelect(CGPoint?)             // where to select (pointer a moment before the pinch)
     case closePicker
+    case cursorBegin                        // pointing started: the app picks the display under the mouse
+    case cursorMove(CGPoint)                // 0...1 display coords, top-left origin
+    case cursorDwell(CGFloat)               // 0...1 click ring progress (0 = empty)
+    case cursorClick(CGPoint)               // left click at this point (same coords as cursorMove)
+    case cursorEnd
 }
 
 struct GestureConfig {
@@ -82,6 +87,15 @@ struct GestureConfig {
     var pickerLostCancel: TimeInterval = 2
     var pinchSelect = true                  // tiles: pinch; buttons: dwell (handled by the picker)
     var swipeUpEnabled = false              // swipe up → Mission Control misfired when raising the hand
+    // cursor: index finger pointing moves the mouse, holding still clicks (dwell)
+    var cursorEnabled = true
+    var cursorEnterHold: TimeInterval = 0.25 // pointing pose held this long enters cursor mode
+    var cursorLostExit: TimeInterval = 0.6   // hand gone this long leaves cursor mode (cursor stays put)
+    var cursorDeadband: CGFloat = 0.0025     // filtered finger must move this much (display fraction) to move the cursor
+    var cursorStillRadius: CGFloat = 0.02    // dwell restarts when the cursor leaves this circle
+    var cursorStillDelay: TimeInterval = 0.3 // stillness before the ring starts filling (moving around never clicks)
+    var cursorDwell: TimeInterval = 1.0      // ring fill time
+    var cursorArmDistance: CGFloat = 0.04    // after entering or clicking, move this far before the next click can fire
     /// Part of the camera picture mapped onto the whole screen (less arm travel).
     var box = CGRect(x: 0.18, y: 0.12, width: 0.64, height: 0.58)
 }
@@ -188,6 +202,14 @@ final class GestureEngine {
     private var lastScrollPalmTime: TimeInterval = 0
     private var scrollVel = CGPoint.zero       // px/s
     private var momentum = CGPoint.zero        // px/s, inertia after scrolling ends
+
+    private var cursorPos: CGPoint?            // last cursor position sent (normalized)
+    private var cursorFrameTime: TimeInterval = -100
+    private var cursorAnchor: CGPoint?         // dwell center
+    private var cursorStillSince: TimeInterval = 0
+    private var cursorArmFrom: CGPoint?        // clicking is armed after moving cursorArmDistance away from here
+    private var cursorArmed = false
+    private var cursorProgress: CGFloat = 0
 
     // MARK: per-frame analysis
 
@@ -313,6 +335,7 @@ final class GestureEngine {
         case .idle: out += idleStep(m, now: now, changed: changed)
         case .scroll: out += scrollStep(m, now: now, dt: dt)
         case .picker: out += pickerStep(m, now: now)
+        case .cursor: out += cursorStep(m, now: now)
         case .cooldown, .paused: break
         }
         if label.isEmpty || mode == .idle { label = tr("pose: ", "поза: ", "手势：") + stablePose.ru }
@@ -387,6 +410,19 @@ final class GestureEngine {
             lastFistDuration = 0
             return openPickerMode(now)
         }
+        // pointing → cursor
+        if cfg.cursorEnabled && stablePose == .point && now - stableSince >= cfg.cursorEnterHold && m != nil {
+            mode = .cursor
+            cursorPos = nil
+            cursorAnchor = nil
+            cursorArmFrom = nil
+            cursorArmed = false
+            cursorProgress = 0
+            cursorFrameTime = -100
+            pointerFilter.reset()
+            palmHistory.removeAll()
+            return [.cursorBegin] + cursorStep(m, now: now)
+        }
         // two fingers → scroll
         if stablePose == .two, now - stableSince >= cfg.scrollEnterHold, let palm = m?.palm {
             mode = .scroll
@@ -446,6 +482,76 @@ final class GestureEngine {
         label = tr("scrolling", "прокрутка", "滚动中")
         if abs(sx) < 0.3 && abs(sy) < 0.3 { return [] }
         return [.scroll(dx: sx, dy: sy)]
+    }
+
+    /// Leaves cursor mode (the cursor stays where it is).
+    private func leaveCursor() -> [EngineAction] {
+        mode = .idle
+        label = ""
+        cursorProgress = 0
+        return [.cursorEnd]
+    }
+
+    /// Absolute pointing: the index fingertip inside `cfg.box` maps onto the display. Holding still clicks:
+    /// after `cursorStillDelay` the ring fills for `cursorDwell`, then a click fires. Clicking is armed only after
+    /// the cursor has moved `cursorArmDistance` (so raising the hand or staying on a button after a click never clicks).
+    private func cursorStep(_ m: HandMetrics?, now: TimeInterval) -> [EngineAction] {
+        let exitPoses: Set<Pose> = [.fist, .open, .two, .thumbUp]
+        if !cfg.cursorEnabled || exitPoses.contains(stablePose) || (m == nil && now - lastHandTime > cfg.cursorLostExit) {
+            return leaveCursor()
+        }
+        label = tr("hold still to click · ✌️ scroll · lower your hand to stop",
+                   "задержите палец — клик · ✌️ прокрутка · опустите руку — стоп",
+                   "保持不动即可点击 · ✌️ 滚动 · 放下手即停止")
+        var out: [EngineAction] = []
+        // move only while the hand clearly points (blurred frames and pose changes freeze the cursor)
+        guard let m, let tip = m.indexTip, rawPose == .point || rawPose == .other else {
+            cursorAnchor = nil
+            if cursorProgress > 0 { cursorProgress = 0; out.append(.cursorDwell(0)) }
+            return out
+        }
+        if now - cursorFrameTime > 0.2 { pointerFilter.reset() }   // no lag-jump after a dropout
+        cursorFrameTime = now
+        let f = pointerFilter.filter(mapToScreen(tip), now)
+        // elastic deadband: tiny tremor does not move the cursor, larger motion follows without a jump
+        var p = f
+        if let c = cursorPos {
+            let d = dist(f, c)
+            p = d <= cfg.cursorDeadband ? c : CGPoint(x: c.x + (f.x - c.x) * (1 - cfg.cursorDeadband / d),
+                                                     y: c.y + (f.y - c.y) * (1 - cfg.cursorDeadband / d))
+        }
+        if p != cursorPos { cursorPos = p; out.append(.cursorMove(p)) }
+
+        if !cursorArmed {
+            if let a = cursorArmFrom {
+                if dist(p, a) > cfg.cursorArmDistance { cursorArmed = true; cursorAnchor = nil }
+            } else {
+                cursorArmFrom = p
+            }
+        }
+        if let a = cursorAnchor, dist(p, a) <= cfg.cursorStillRadius {
+            // standing still
+        } else {
+            cursorAnchor = p
+            cursorStillSince = now
+        }
+        var progress: CGFloat = 0
+        if cursorArmed {
+            progress = CGFloat(max(0, now - cursorStillSince - cfg.cursorStillDelay) / cfg.cursorDwell)
+        }
+        if progress >= 1 {
+            cursorArmed = false
+            cursorArmFrom = p
+            cursorAnchor = nil
+            cursorProgress = 0
+            label = tr("click", "клик", "点击")
+            return out + [.cursorDwell(0), .cursorClick(p)]
+        }
+        if progress != cursorProgress {
+            cursorProgress = progress
+            out.append(.cursorDwell(progress))
+        }
+        return out
     }
 
     private func pickerStep(_ m: HandMetrics?, now: TimeInterval) -> [EngineAction] {

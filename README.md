@@ -39,6 +39,7 @@
 | 🪟 **One-finger window picker** | Quick fist → spread palm shows every window as a glass card. Point, hold still, and it opens. Close, minimize or full-screen any window the same way. |
 | 📜 **Trackpad-like scrolling** | Raise two fingers and the page follows your hand. Flick and fold your fingers for inertia. |
 | 🖥️ **Desktop switching** | Show a calm palm, then swipe left or right. |
+| 🖱️ **Cursor by pointing** | Point with your index finger and the mouse cursor follows it; hold still on a button and it clicks. Press a voice-input button, then scroll the answer, without touching the Mac. |
 | 👍 **Safe by default** | Starts switched off. A thumb-up held for a second turns gestures on or off, so talking with your hands never clicks anything. |
 | 🎥 **Glass camera HUD** | A small draggable panel shows what the camera sees, the hand skeleton and the current mode — or collapses into a pill. |
 | 🔒 **Private** | Apple Vision runs on your Mac. Frames never leave memory; there is no network code at all. |
@@ -55,6 +56,8 @@
 | 🖐️ → ✊ &nbsp;Palm, then fist (≥ 1.5 s after opening) | **Close the picker** — or just lower your hand |
 | ✌️ &nbsp;Two fingers up, move your hand | **Scroll** like a trackpad, flick for inertia |
 | 🖐️ ⇄ &nbsp;Calm palm, then a fast swipe | **Previous / next desktop** |
+| ☝️ &nbsp;Point with the index finger, other fingers folded | **Move the mouse cursor** — lower your hand to leave it there |
+| ☝️ &nbsp;Hold the pointing finger still for ~1 s | **Click** — a ring around the cursor fills up first. Add the middle finger to scroll right there |
 
 > [!TIP]
 > Keep your hand 40–70 cm from the camera, palm towards the screen, in decent light. The in-app guide (the **?** button) shows all of this any time.
@@ -113,7 +116,7 @@ macOS ties Camera and Accessibility permissions to the app's signature, and ad-h
 ./run.sh --guide              # show the gesture guide on start
 GC_SCROLL_SIGN=-1 ./run.sh    # flip the scroll direction
 
-build/GestureControl.app/Contents/MacOS/GestureControl --selftest   # 34 gesture scenarios, no camera
+build/GestureControl.app/Contents/MacOS/GestureControl --selftest   # 48 gesture scenarios, no camera
 scripts/render-assets.sh      # regenerate the images in docs/
 ```
 </details>
@@ -128,13 +131,14 @@ flowchart LR
     ENG --> PICK["Window picker<br/>Accessibility API"]
     ENG --> SCR["Scroll events"]
     ENG --> SPC["Ctrl ← / → desktops"]
+    ENG --> CUR["Mouse cursor & clicks"]
 ```
 
 - **Scale-invariant poses.** A finger is *extended* when its tip is clearly farther from the wrist than its middle joint, *folded* when closer. Fist, palm, two fingers, pointing and thumb-up follow from five finger states; "spread" uses the index–little and thumb–index distances.
 - **Steady input.** A pose must hold for 4 frames; the pointer runs through a [One Euro filter](https://gery.casiez.net/1euro/); a dwell counts only while the finger stays still.
 - **Guards against false positives.** Off by default, spread-palm requirement, a grace period after opening, a minimum hand size (people in the background are ignored), calm-palm checks before swipes.
 - **Fast.** ~10–20 ms of Vision work per frame on Apple Silicon at 30 fps.
-- **Testable.** The gesture engine is pure logic — frames in, actions out — and `--selftest` replays 34 scenarios on synthetic hands.
+- **Testable.** The gesture engine is pure logic — frames in, actions out — and `--selftest` replays 48 scenarios on synthetic hands.
 
 <details>
 <summary><b>Project layout</b></summary>
@@ -142,11 +146,12 @@ flowchart LR
 ```
 Sources/
   Camera.swift          capture + Vision hand pose
-  GestureEngine.swift   poses, filters, modes (idle · scroll · picker · cooldown · off)
+  GestureEngine.swift   poses, filters, modes (idle · scroll · picker · cursor · cooldown · off)
   WindowPicker.swift    full-screen glass overlay; window list & actions via Accessibility
   HUD.swift             draggable camera panel with the skeleton
   GestureGuide.swift    the gesture guide window (SwiftUI)
   Toast.swift           on/off badge
+  Cursor.swift          cursor mode: mouse events and the click ring
   Theme.swift           colors, fonts, glass
   Actions.swift         scroll / key events, focused-window helpers
   App.swift             menu-bar app, wiring, CLI flags
@@ -158,7 +163,7 @@ scripts/                build-app.sh · make-icon.swift · render-assets.sh
 
 ## 🔒 Privacy
 
-Camera frames are processed in memory by Apple's on-device Vision framework and discarded. Nothing is recorded, stored or sent — the app has no network code. Accessibility is used only to list, raise, minimize, full-screen and close windows and to post scroll and arrow-key events.
+Camera frames are processed in memory by Apple's on-device Vision framework and discarded. Nothing is recorded, stored or sent — the app has no network code. Accessibility is used only to list, raise, minimize, full-screen and close windows and to post scroll, arrow-key and mouse events.
 
 ## ❓ FAQ
 
@@ -190,7 +195,7 @@ Make sure *Keyboard → Keyboard Shortcuts → Mission Control → Move left / r
 - [x] English, Russian and Chinese interface
 - [ ] Live window thumbnails
 - [ ] Custom gesture → action mapping and a settings window
-- [ ] Pointer mode for clicking anywhere
+- [x] Pointer mode for clicking anywhere
 - [ ] Notarized build
 
 ## 🤝 Contributing

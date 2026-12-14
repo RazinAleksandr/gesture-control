@@ -92,6 +92,16 @@ private func gestureSections() -> [(String, [GestureItem])] { [
                              "Спокойно покажите ладонь, затем быстрый взмах влево или вправо.",
                              "先平稳地展示手掌，再快速向左或向右挥动。")),
     ]),
+    (tr("Cursor", "Курсор", "光标"), [
+        GestureItem(glyph: "☝️", title: tr("Move the cursor", "Двигать курсор", "移动光标"),
+                    text: tr("Point with your index finger, other fingers folded: the mouse cursor follows it. Lower your hand to stop.",
+                             "Укажите указательным пальцем, остальные согнуты: курсор мыши следует за ним. Опустите руку — стоп.",
+                             "伸出食指、其余手指弯曲：鼠标光标会跟随食指。放下手即停止。")),
+        GestureItem(glyph: "☝️ ◔", title: tr("Click", "Клик", "点击"),
+                    text: tr("Hold the finger still on a button — the ring around the cursor fills up and it clicks. Add the middle finger to scroll right there.",
+                             "Задержите палец на кнопке — кольцо у курсора заполнится, и будет клик. Добавьте средний палец — прокрутка прямо там.",
+                             "手指停在按钮上不动，光标周围的圆环填满后就会点击。再伸出中指即可在此处滚动。")),
+    ]),
 ] }
 
 private struct GestureCard: View {

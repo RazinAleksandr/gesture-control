@@ -11,6 +11,7 @@ enum Theme {
 
     static let danger = NSColor(srgbRed: 1.00, green: 0.38, blue: 0.42, alpha: 1)
     static let scrollTint = NSColor(srgbRed: 0.35, green: 0.80, blue: 1.00, alpha: 1)
+    static let cursorTint = NSColor(srgbRed: 0.40, green: 0.92, blue: 0.62, alpha: 1)
     static let textPrimary = NSColor(white: 1, alpha: 0.95)
     static let textSecondary = NSColor(white: 1, alpha: 0.62)
     static let hairline = NSColor(white: 1, alpha: 0.14)
@@ -33,6 +34,7 @@ enum Theme {
         case .idle: return NSColor(white: 1, alpha: 0.9)
         case .scroll: return scrollTint
         case .picker: return accentB
+        case .cursor: return cursorTint
         case .cooldown: return NSColor(white: 1, alpha: 0.45)
         case .paused: return NSColor(white: 1, alpha: 0.35)
         }
@@ -43,6 +45,7 @@ enum Theme {
         case .idle: return tr("Ready", "Готов", "就绪")
         case .scroll: return tr("Scrolling", "Прокрутка", "滚动")
         case .picker: return tr("Windows", "Выбор окна", "选择窗口")
+        case .cursor: return tr("Cursor", "Курсор", "光标")
         case .cooldown: return tr("Pause", "Пауза", "暂停")
         case .paused: return tr("Off", "Выключено", "已关闭")
         }
